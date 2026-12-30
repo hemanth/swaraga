@@ -1623,6 +1623,22 @@ if (ytBtnEl && ytInputEl) {
 }
 
 // Initialize Catalog & Default Sample Classification (100% browser-first, zero server required)
+/** WebMCP has lived in three places. The tool object carries both the flat and the nested description. */
+function registerTool({ name, readOnly, execute, ...words }) {
+  const at = window.toolManager ?? document.modelContext ?? navigator.modelContext;
+  if (!at?.registerTool) return;
+  const failed = (e) => console.warn(`WebMCP: ${name} was not registered`, e);
+  try {
+    Promise.resolve(at.registerTool({
+      name,
+      ...words,
+      annotations: { readOnlyHint: readOnly },
+      naturalLanguageProperties: { ...words, annotations: { effectHint: readOnly ? 'none' : 'modifies' } },
+      execute: async (input) => execute(input ?? {})
+    })).catch(failed);
+  } catch (e) { failed(e); }
+}
+
 async function initStudio() {
   try {
     // Build catalog directly in the browser from raga-browser-engine.js
@@ -1743,47 +1759,51 @@ async function initStudio() {
       }
     }
 
-    // Register WebMCP tools for Agent-Ready Level 5 browser agents
-    if (typeof navigator !== 'undefined' && 'modelContext' in navigator && navigator.modelContext?.registerTool) {
-      navigator.modelContext.registerTool({
-        name: 'list_ragas',
-        description: 'Return the raga catalog (~960 ragas: 12 curated, ~880 named Hindustani/Carnatic janya ragas, and all 72 Melakartas) with swarasthanas, parent Thaats, Vadi/Samvadi, and Pakad motifs.',
-        parameters: {
-          type: 'object',
-          properties: {
-            thaat: { type: 'string', description: 'Optional parent Thaat filter (e.g. Kalyan, Bhairav, Asavari)' }
-          }
-        },
-        handler: async ({ thaat } = {}) => {
-          const list = thaat
-            ? RAGA_CATALOG.filter((r) => r.thaat.toLowerCase() === String(thaat).toLowerCase())
-            : RAGA_CATALOG;
-          return { count: list.length, ragas: list };
+    // Register WebMCP tools for browser agents
+    registerTool({
+      name: 'list_ragas',
+      title: 'List ragas',
+      readOnly: true,
+      description: 'Return the raga catalog (~960 ragas: 12 curated, ~880 named Hindustani/Carnatic janya ragas, and all 72 Melakartas) with swarasthanas, parent Thaats, Vadi/Samvadi, and Pakad motifs.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          thaat: { type: 'string', description: 'Optional parent Thaat filter (e.g. Kalyan, Bhairav, Asavari)' }
         }
-      });
+      },
+      outputSchema: { type: 'object' },
+      execute: async ({ thaat } = {}) => {
+        const list = thaat
+          ? RAGA_CATALOG.filter((r) => r.thaat.toLowerCase() === String(thaat).toLowerCase())
+          : RAGA_CATALOG;
+        return { count: list.length, ragas: list };
+      }
+    });
 
-      navigator.modelContext.registerTool({
-        name: 'classify_sample_raga',
-        description: 'Classify one of the 6 reference vocal recordings (yaman, bhairav, bhupali, malkauns, darbari_kanada, hamsadhwani) and return its telemetry and System One probabilities.',
-        parameters: {
-          type: 'object',
-          properties: {
-            ragaId: { type: 'string', description: 'Sample raga ID to classify (e.g. yaman, bhairav, malkauns)' }
-          },
-          required: ['ragaId']
+    registerTool({
+      name: 'classify_sample_raga',
+      title: 'Classify a sample',
+      readOnly: false,
+      description: 'Classify one of the 6 reference vocal recordings (yaman, bhairav, bhupali, malkauns, darbari_kanada, hamsadhwani) and return its telemetry and System One probabilities.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ragaId: { type: 'string', description: 'Sample raga ID to classify (e.g. yaman, bhairav, malkauns)' }
         },
-        handler: async ({ ragaId }) => {
-          const matched = catalogData?.samples?.find(
-            (s) => s.id === ragaId || s.id.includes(String(ragaId || '').toLowerCase())
-          );
-          if (!matched) {
-            return { error: `Unknown sample ragaId: ${ragaId}` };
-          }
-          await classifyBySampleUrl(matched.sampleUrl, false);
-          return currentClassification;
+        required: ['ragaId']
+      },
+      outputSchema: { type: 'object' },
+      execute: async ({ ragaId }) => {
+        const matched = catalogData?.samples?.find(
+          (s) => s.id === ragaId || s.id.includes(String(ragaId || '').toLowerCase())
+        );
+        if (!matched) {
+          return { error: `Unknown sample ragaId: ${ragaId}` };
         }
-      });
-    }
+        await classifyBySampleUrl(matched.sampleUrl, false);
+        return currentClassification;
+      }
+    });
   } catch (err) {
     console.error('Failed to initialize studio:', err);
   }
